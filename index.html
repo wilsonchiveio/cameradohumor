@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Câmara do Humor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
+  video, canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; transform: scaleX(-1);
+  }
+  #moldura { position: fixed; inset: 0; border: 6px solid transparent; pointer-events: none; transition: border-color .3s; }
+  #estado {
+    position: fixed; left: 16px; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom));
+    padding: 14px; border-radius: 14px; background: rgba(0,0,0,.65); text-align: center; font-size: 18px;
+  }
+  #iniciar {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    padding: 18px 32px; font-size: 20px; border: 0; border-radius: 40px; background: #fff; color: #000;
+  }
+</style>
+</head>
+<body>
+
+<video id="video" autoplay muted playsinline></video>
+<canvas id="canvas"></canvas>
+<div id="moldura"></div>
+<button id="iniciar">Abrir câmara</button>
+<div id="estado">Toque no botão para começar</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<script>
+const MUSICA_FELIZ  = "Happy (From _Despicable Me 2_).mp3";
+const MUSICA_TRISTE = "WILDFLOWER (1).mp3";
+
+const LIMITE_FELIZ  = 0.6;
+const LIMITE_TRISTE = 0.3;
+
+const MODELOS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
+const CORES = { feliz: "#00ff66", triste: "#ff2d2d", neutro: "#ffffff" };
+
+const video   = document.getElementById("video");
+const canvas  = document.getElementById("canvas");
+const moldura = document.getElementById("moldura");
+const estado  = document.getElementById("estado");
+const botao   = document.getElementById("iniciar");
+
+const musicas = { feliz: new Audio(MUSICA_FELIZ), triste: new Audio(MUSICA_TRISTE) };
+Object.entries(musicas).forEach(([nome, audio]) => {
+  audio.loop = true;
+  audio.addEventListener("error", () => alert("Não encontrei a música " + nome + ". Verifique o nome do ficheiro."));
+});
+
+let humorAtual = "neutro";
+let candidato = "neutro";
+let desde = 0;
+
+function desbloquearAudio() {
+  Object.values(musicas).forEach(audio => {
+    audio.muted = true;
+    audio.play()
+      .then(() => { audio.pause(); audio.currentTime = 0; audio.muted = false; })
+      .catch(() => { audio.muted = false; });
+  });
+}
+
+botao.addEventListener("click", async () => {
+  botao.hidden = true;
+  desbloquearAudio();
+  try {
+    estado.textContent = "A abrir a câmara...";
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    await video.play();
+
+    estado.textContent = "A carregar os sensores...";
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODELOS),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODELOS),
+      faceapi.nets.faceExpressionNet.loadFromUri(MODELOS)
+    ]);
+    detectar();
+  } catch (erro) {
+    console.error(erro);
+    estado.textContent = "Erro: permita a câmara e abra o site com https://";
+    botao.hidden = false;
+  }
+});
+
+async function detectar() {
+  const resultado = await faceapi
+    .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+    .withFaceLandmarks()
+    .withFaceExpressions();
+
+  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  let humor = "neutro";
+  if (resultado) {
+    const { happy, sad } = resultado.expressions;
+    if (happy > LIMITE_FELIZ) humor = "feliz";
+    else if (sad > LIMITE_TRISTE) humor = "triste";
+  }
+
+  if (humor !== candidato) { candidato = humor; desde = Date.now(); }
+  if (candidato !== humorAtual && Date.now() - desde > 500) mudarHumor(candidato);
+
+  if (resultado) desenharSensores(ctx, resultado);
+  else estado.textContent = "Mostre o seu rosto";
+  if (resultado) estado.textContent = { feliz: "😄 Feliz", triste: "😢 Triste", neutro: "😐 Sorria ou faça cara triste" }[humorAtual];
+
+  setTimeout(detectar, 100);
+}
+
+function desenharSensores(ctx, resultado) {
+  ctx.fillStyle = CORES[humorAtual];
+  const raio = Math.max(2, canvas.width / 220);
+  resultado.landmarks.positions.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, raio, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function mudarHumor(novo) {
+  humorAtual = novo;
+  moldura.style.borderColor = novo === "neutro" ? "transparent" : CORES[novo];
+  Object.entries(musicas).forEach(([nome, audio]) => {
+    if (nome === novo) audio.play().catch(console.error);
+    else { audio.pause(); audio.currentTime = 0; }
+  });
+}
+</script>
+</body>
+</html>
